@@ -1,4 +1,4 @@
-# sudoku_app
+# sudoku
 
 A new Flutter project.
 

@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/sudoku_cell.dart';
+import '../services/sudoku_api_service.dart';
 import '../widgets/sudoku_board.dart';
+import '../widgets/game_header.dart';
 import '../widgets/game_action_bar.dart';
 import '../widgets/number_pad.dart';
 
@@ -22,7 +26,6 @@ class _CellChange {
     required this.newNotes,
   });
 
-  /// Alias de compatibilité
   int get oldValue => previousValue;
   Set<int> get oldNotes => previousNotes;
 }
@@ -47,7 +50,11 @@ class GameScreen extends StatefulWidget {
 }
 
 class _GameScreenState extends State<GameScreen> {
+  final SudokuApiService _apiService = SudokuApiService();
+
   late List<List<SudokuCell>> _board;
+  SudokuDifficulty _difficulty = SudokuDifficulty.easy;
+  bool _isLoading = false;
 
   int? _selectedRow;
   int? _selectedCol;
@@ -58,32 +65,153 @@ class _GameScreenState extends State<GameScreen> {
 
   final List<_GameMove> _history = [];
 
+  Timer? _timer;
+  int _elapsedSeconds = 0;
+
   @override
   void initState() {
     super.initState();
-    _initExampleBoard();
+    _board = _createEmptyBoard();
+    _loadNewGame();
   }
 
-  void _initExampleBoard() {
-    const rawGrid = [
-      [5, 3, 0, 0, 7, 0, 0, 0, 0],
-      [6, 0, 0, 1, 9, 5, 0, 0, 0],
-      [0, 9, 8, 0, 0, 0, 0, 6, 0],
-      [8, 0, 0, 0, 6, 0, 0, 0, 3],
-      [4, 0, 0, 8, 0, 3, 0, 0, 1],
-      [7, 0, 0, 0, 2, 0, 0, 0, 6],
-      [0, 6, 0, 0, 0, 0, 2, 8, 0],
-      [0, 0, 0, 4, 1, 9, 0, 0, 5],
-      [0, 0, 0, 0, 8, 0, 0, 7, 9],
-    ];
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
-    _board = List.generate(9, (row) {
-      return List.generate(9, (col) {
-        final val = rawGrid[row][col];
-        return SudokuCell(row: row, col: col, value: val, isOriginal: val != 0);
-      });
+  List<List<SudokuCell>> _createEmptyBoard() {
+    return List.generate(9, (row) {
+      return List.generate(9, (col) => SudokuCell(row: row, col: col));
     });
-    _statusErrorMessage = null;
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    setState(() {
+      _elapsedSeconds = 0;
+    });
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() {
+          _elapsedSeconds++;
+        });
+      }
+    });
+  }
+
+  void _stopTimer() {
+    _timer?.cancel();
+  }
+
+  String get _formattedTime {
+    final minutes = (_elapsedSeconds ~/ 60).toString().padLeft(2, '0');
+    final seconds = (_elapsedSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  Future<void> _confirmNewGame() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('Nouvelle grille ?'),
+          content: const Text(
+            'Une nouvelle grille va être générée aléatoirement. Votre progression actuelle sera perdue.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Nouvelle grille'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      _loadNewGame();
+    }
+  }
+
+  Future<void> _confirmDifficultyChange(SudokuDifficulty newDifficulty) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('Changer de difficulté ?'),
+          content: Text(
+            'Passer au niveau « ${newDifficulty.label} » va générer aléatoirement une nouvelle grille et réinitialiser votre partie en cours.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Confirmer'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      _loadNewGame(newDifficulty);
+    }
+  }
+
+  Future<void> _loadNewGame([SudokuDifficulty? newDifficulty]) async {
+    if (newDifficulty != null) {
+      _difficulty = newDifficulty;
+    }
+
+    _stopTimer();
+    setState(() {
+      _isLoading = true;
+      _statusErrorMessage = null;
+      _selectedRow = null;
+      _selectedCol = null;
+      _history.clear();
+    });
+
+    try {
+      final data = await _apiService.fetchPuzzle(_difficulty);
+      if (!mounted) return;
+
+      setState(() {
+        _board = List.generate(9, (row) {
+          return List.generate(9, (col) {
+            final val = data.puzzle[row][col];
+            return SudokuCell(
+              row: row,
+              col: col,
+              value: val,
+              isOriginal: val != 0,
+            );
+          });
+        });
+        _isLoading = false;
+      });
+      _startTimer();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de charger une grille : $e'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
   }
 
   Map<int, int> get _remainingCounts {
@@ -105,15 +233,11 @@ class _GameScreenState extends State<GameScreen> {
     final targetVal = cell.value;
 
     for (int c = 0; c < 9; c++) {
-      if (c != col && _board[row][c].value == targetVal) {
-        return true;
-      }
+      if (c != col && _board[row][c].value == targetVal) return true;
     }
 
     for (int r = 0; r < 9; r++) {
-      if (r != row && _board[r][col].value == targetVal) {
-        return true;
-      }
+      if (r != row && _board[r][col].value == targetVal) return true;
     }
 
     final startBlockRow = (row ~/ 3) * 3;
@@ -162,6 +286,7 @@ class _GameScreenState extends State<GameScreen> {
     }
 
     if (!hasAnyConflict) {
+      _stopTimer();
       setState(() {
         _statusErrorMessage = null;
       });
@@ -183,16 +308,41 @@ class _GameScreenState extends State<GameScreen> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
-          title: Row(children: const [Text('Félicitations !')]),
-          content: const Text(
-            'Vous avez résolu cette grille de Sudoku avec succès !',
-            style: TextStyle(fontSize: 16),
+          title: const Text('Félicitations !'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Vous avez résolu cette grille de Sudoku avec succès !',
+                style: TextStyle(fontSize: 16),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Icon(
+                    Icons.timer_outlined,
+                    size: 20,
+                    color: Colors.blue.shade700,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Temps : $_formattedTime',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.blue.shade800,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
           actions: [
             FilledButton.icon(
               onPressed: () {
                 Navigator.of(context).pop();
-                _clearAllBoard();
+                _loadNewGame();
               },
               icon: const Icon(Icons.refresh),
               label: const Text('Recommencer'),
@@ -204,6 +354,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _onCellTap(int row, int col) {
+    if (_isLoading) return;
     setState(() {
       if (_selectedRow == row && _selectedCol == col) {
         _selectedRow = null;
@@ -216,7 +367,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _onNumberSelected(int number) {
-    if (_selectedRow == null || _selectedCol == null) return;
+    if (_isLoading || _selectedRow == null || _selectedCol == null) return;
 
     final targetRow = _selectedRow!;
     final targetCol = _selectedCol!;
@@ -317,7 +468,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _onErase() {
-    if (_selectedRow == null || _selectedCol == null) return;
+    if (_isLoading || _selectedRow == null || _selectedCol == null) return;
 
     final targetRow = _selectedRow!;
     final targetCol = _selectedCol!;
@@ -409,7 +560,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _onUndo() {
-    if (_history.isEmpty) return;
+    if (_isLoading || _history.isEmpty) return;
 
     final lastMove = _history.removeLast();
 
@@ -457,24 +608,44 @@ class _GameScreenState extends State<GameScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.08),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
+              GameHeader(
+                difficulty: _difficulty,
+                onDifficultyChanged: _confirmDifficultyChange,
+                onNewGame: _confirmNewGame,
+                formattedTime: _formattedTime,
+                isLoading: _isLoading,
+              ),
+
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                child: SudokuBoard(
-                  board: _board,
-                  selectedRow: _selectedRow,
-                  selectedCol: _selectedCol,
-                  onCellTap: _onCellTap,
-                  hasError: _hasConflict,
-                ),
+                    child: SudokuBoard(
+                      board: _board,
+                      selectedRow: _selectedRow,
+                      selectedCol: _selectedCol,
+                      onCellTap: _onCellTap,
+                      hasError: _hasConflict,
+                    ),
+                  ),
+                  if (_isLoading)
+                    Positioned.fill(
+                      child: Container(
+                        color: Colors.white.withValues(alpha: 0.75),
+                        child: const Center(child: CircularProgressIndicator()),
+                      ),
+                    ),
+                ],
               ),
 
               if (_statusErrorMessage != null)
@@ -517,9 +688,9 @@ class _GameScreenState extends State<GameScreen> {
                 onErase: _onErase,
                 onToggleNote: _toggleNoteMode,
                 isNoteMode: _isNoteMode,
-                canClearAll: _canClearAll,
-                canUndo: _history.isNotEmpty,
-                canErase: _canEraseSelectedCell,
+                canClearAll: _canClearAll && !_isLoading,
+                canUndo: _history.isNotEmpty && !_isLoading,
+                canErase: _canEraseSelectedCell && !_isLoading,
               ),
 
               NumberPad(
