@@ -60,7 +60,7 @@ flutter:
     uses-material-design: true
 
     assets:
-      - .env
+        - .env
 
     # To add assets to your application, add an assets section, like this:
     # assets:
@@ -96,7 +96,6 @@ flutter:
 flutter_launcher_icons:
     android: true
     ios: true
-    image_path: "assets/icon/app_icon.png"
-    adaptive_icon_background: "#FFFFFF"
-    adaptive_icon_foreground: "assets/icon/app_icon.png"
-    
+    image_path: 'assets/icons/app_icon.png'
+    adaptive_icon_background: '#FFFFFF'
+    adaptive_icon_foreground: 'assets/icons/app_icon.png'
